@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Transit OTP Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root {
+    --surface-0: #f5f4f0;
+    --surface-1: #ffffff;
+    --surface-2: #ffffff;
+    --border: #e0ddd4;
+    --text-primary: #1a1a18;
+    --text-secondary: #5f5e5a;
+    --text-muted: #888780;
+    --teal: #1D9E75;
+    --teal-bg: #E1F5EE;
+    --blue: #378ADD;
+    --blue-bg: #E6F1FB;
+    --amber: #BA7517;
+    --amber-bg: #FAEEDA;
+    --red: #A32D2D;
+    --red-bg: #FCEBEB;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--surface-0);
+    color: var(--text-primary);
+    margin: 0;
+    padding: 2rem;
+    line-height: 1.5;
+  }
+  .container { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 22px; font-weight: 500; margin: 0 0 4px; }
+  .subtitle { color: var(--text-secondary); font-size: 14px; margin: 0 0 1.5rem; }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-bottom: 1.5rem;
+  }
+  .kpi-card {
+    border-radius: 12px;
+    padding: 1rem 1.25rem;
+    border: 0.5px solid var(--border);
+  }
+  .kpi-label { font-size: 12px; font-weight: 500; margin: 0 0 6px; }
+  .kpi-value { font-size: 26px; font-weight: 500; margin: 0; }
+  .kpi-sub { font-size: 11px; margin: 4px 0 0; opacity: 0.85; }
+  .charts-row {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr;
+    gap: 16px;
+    margin-bottom: 1.5rem;
+  }
+  .chart-card {
+    background: var(--surface-1);
+    border: 0.5px solid var(--border);
+    border-radius: 12px;
+    padding: 1rem 1.25rem;
+  }
+  .chart-title { font-size: 13px; font-weight: 500; margin: 0 0 12px; color: var(--text-primary); }
+  .chart-note { font-size: 11px; color: var(--text-muted); margin-top: 8px; }
+  canvas { max-width: 100%; }
+  .filter-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 1.25rem;
+    font-size: 13px;
+  }
+  select {
+    font-size: 13px;
+    padding: 6px 10px;
+    border: 0.5px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface-1);
+    color: var(--text-primary);
+  }
+  .footer-note {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 1.5rem;
+    border-top: 0.5px solid var(--border);
+    padding-top: 1rem;
+  }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>NYC L train on-time performance</h1>
+  <p class="subtitle">Live GTFS-realtime data matched against the official schedule &middot; 849 stop-level predictions across two snapshots</p>
+
+  <div class="filter-row">
+    <label for="snapshotFilter">Snapshot:</label>
+    <select id="snapshotFilter">
+      <option value="all">All snapshots (849 predictions)</option>
+      <option value="Early morning (5-6 AM)">Early morning, 5-6 AM (181 predictions)</option>
+      <option value="Evening rush (5:30-6:35 PM)">Evening rush, 5:30-6:35 PM (668 predictions)</option>
+    </select>
+  </div>
+
+  <div class="kpi-grid" id="kpiGrid"></div>
+
+  <div class="charts-row">
+    <div class="chart-card">
+      <p class="chart-title">On-time % by stop (worst 12)</p>
+      <canvas id="barChart" height="280"></canvas>
+      <p class="chart-note">Sorted ascending &middot; L01N is the line's worst-performing stop in this dataset</p>
+    </div>
+    <div class="chart-card">
+      <p class="chart-title">Delay distribution</p>
+      <canvas id="scatterChart" height="280"></canvas>
+      <p class="chart-note">Each point is one stop-level prediction &middot; negative = early, positive = late</p>
+    </div>
+  </div>
+
+  <div class="footer-note">
+    Built from a real-time GTFS-realtime pipeline (protobuf decoding, calendar-aware schedule matching, Snowflake warehouse, dbt models, Airflow orchestration). On-time threshold: &plusmn;120 seconds. See project README for full methodology and data-quality findings.
+  </div>
+</div>
+
+<script src="mart_data.js"></script>
+<script src="scatter_data.js"></script>
+<script>
+function computeKpis(snapshot) {
+  const rows = snapshot === 'all' ? scatterData : scatterData.filter(r => r.snapshot === snapshot);
+  const total = rows.length;
+  const onTimeCount = rows.filter(r => r.on_time).length;
+  const onTimePct = total ? (onTimeCount / total * 100) : 0;
+  const avgDelay = total ? rows.reduce((sum, r) => sum + r.delay_seconds, 0) / total : 0;
+
+  // worst stop within this snapshot
+  const byStop = {};
+  rows.forEach(r => {
+    if (!byStop[r.stop_id]) byStop[r.stop_id] = { total: 0, onTime: 0 };
+    byStop[r.stop_id].total += 1;
+    if (r.on_time) byStop[r.stop_id].onTime += 1;
+  });
+  let worstStop = '-';
+  let worstPct = 101;
+  Object.entries(byStop).forEach(([stop, v]) => {
+    const pct = v.onTime / v.total * 100;
+    if (pct < worstPct) { worstPct = pct; worstStop = stop; }
+  });
+
+  return {
+    total,
+    onTimePct: onTimePct.toFixed(1),
+    avgDelay: avgDelay.toFixed(1),
+    worstStop,
+    worstPct: worstStop === '-' ? '-' : worstPct.toFixed(1)
+  };
+}
+
+function renderKpis(snapshot) {
+  const k = computeKpis(snapshot);
+  const grid = document.getElementById('kpiGrid');
+  grid.innerHTML = `
+    <div class="kpi-card" style="background:var(--teal-bg);">
+      <p class="kpi-label" style="color:#0F6E56;">On-time %</p>
+      <p class="kpi-value" style="color:#04342C;">${k.onTimePct}%</p>
+    </div>
+    <div class="kpi-card" style="background:var(--blue-bg);">
+      <p class="kpi-label" style="color:#185FA5;">Avg delay</p>
+      <p class="kpi-value" style="color:#042C53;">${k.avgDelay >= 0 ? '+' : ''}${k.avgDelay}s</p>
+      <p class="kpi-sub" style="color:#185FA5;">${k.avgDelay < 0 ? 'running early' : 'running late'}</p>
+    </div>
+    <div class="kpi-card" style="background:var(--amber-bg);">
+      <p class="kpi-label" style="color:#854F0B;">Total predictions</p>
+      <p class="kpi-value" style="color:#412402;">${k.total}</p>
+    </div>
+    <div class="kpi-card" style="background:var(--red-bg);">
+      <p class="kpi-label" style="color:#A32D2D;">Worst stop</p>
+      <p class="kpi-value" style="color:#501313;">${k.worstStop}</p>
+      <p class="kpi-sub" style="color:#A32D2D;">${k.worstPct}% on-time</p>
+    </div>
+  `;
+}
+
+let barChartInstance = null;
+function renderBarChart(snapshot) {
+  const rows = snapshot === 'all' ? scatterData : scatterData.filter(r => r.snapshot === snapshot);
+  const byStop = {};
+  rows.forEach(r => {
+    if (!byStop[r.stop_id]) byStop[r.stop_id] = { total: 0, onTime: 0 };
+    byStop[r.stop_id].total += 1;
+    if (r.on_time) byStop[r.stop_id].onTime += 1;
+  });
+  const computed = Object.entries(byStop)
+    .map(([stop, v]) => ({ stop, pct: Math.round(v.onTime / v.total * 1000) / 10 }))
+    .sort((a, b) => a.pct - b.pct)
+    .slice(0, 12);
+
+  const ctx = document.getElementById('barChart').getContext('2d');
+  if (barChartInstance) barChartInstance.destroy();
+  barChartInstance = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: computed.map(d => d.stop),
+      datasets: [{
+        data: computed.map(d => d.pct),
+        backgroundColor: computed.map(d => d.pct < 85 ? '#E24B4A' : d.pct < 95 ? '#EF9F27' : '#1D9E75'),
+        borderRadius: 4
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { min: 0, max: 100, ticks: { callback: v => v + '%' } }
+      }
+    }
+  });
+}
+
+let scatterChartInstance = null;
+function renderScatterChart(snapshot) {
+  const rows = snapshot === 'all' ? scatterData : scatterData.filter(r => r.snapshot === snapshot);
+  const points = rows.map((r, i) => ({ x: i, y: r.delay_seconds }));
+
+  const ctx = document.getElementById('scatterChart').getContext('2d');
+  if (scatterChartInstance) scatterChartInstance.destroy();
+  scatterChartInstance = new Chart(ctx, {
+    type: 'scatter',
+    data: {
+      datasets: [{
+        data: points,
+        backgroundColor: points.map(p => p.y > 120 || p.y < -120 ? '#E24B4A' : '#378ADD'),
+        pointRadius: 3
+      }]
+    },
+    options: {
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { display: false },
+        y: { title: { display: true, text: 'delay (seconds)' } }
+      }
+    }
+  });
+}
+
+function update() {
+  const snapshot = document.getElementById('snapshotFilter').value;
+  renderKpis(snapshot);
+  renderBarChart(snapshot);
+  renderScatterChart(snapshot);
+}
+
+document.getElementById('snapshotFilter').addEventListener('change', update);
+update();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,35 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# dbt compiled artifacts — must be deleted before first Airflow run
+# in the container (stale target/ causes mart to produce 0 rows)
+airflow_otp/include/transit_dbt/target/
+airflow_otp/include/transit_dbt/logs/
+transit_dbt/target/
+transit_dbt/logs/
+
+# dbt credentials — never commit
+~/.dbt/profiles.yml
+transit_dbt/profiles.yml
+airflow_otp/include/transit_dbt/profiles.yml
+
+# Generated pipeline output files — regeneratable from the pipeline
+otp_results*.csv
+daily_briefing*.txt
+mart_data.js
+scatter_data.js
+mart_by_stop.json
+scatter_data.json
+
+# macOS
+.DS_Store
+# Snowflake stop times (36MB, regeneratable from MTA's public download)
+airflow_otp/include/stop_times.txt
+stop_times.txt
+airflow_otp/include/transit_dbt/profiles_container.yml
+logs/
+airflow_otp/include/transit_dbt/.user.yml
+transit_dbt/.user.yml

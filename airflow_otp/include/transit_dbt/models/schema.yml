@@ -1,0 +1,58 @@
+version: 2
+
+models:
+  - name: stg_otp_results
+    description: >
+      Cleaned, standardized OTP comparison data. One row per stop-level
+      prediction, with derived timestamp and delay-direction fields.
+    columns:
+      - name: realtime_trip_id
+        description: Trip ID as reported by the GTFS-realtime feed
+        tests:
+          - not_null
+
+      - name: stop_id
+        description: GTFS stop ID
+        tests:
+          - not_null
+
+      - name: delay_seconds
+        description: predicted_epoch minus scheduled_epoch, in seconds
+        tests:
+          - not_null
+
+      - name: delay_direction
+        description: One of EARLY, EXACT, or LATE
+        tests:
+          - accepted_values:
+              values: ['EARLY', 'EXACT', 'LATE']
+
+  - name: mart_otp_by_stop
+    description: >
+      On-time performance aggregated by route and stop. One row per
+      (route_id, stop_id) pair.
+    columns:
+      - name: route_id
+        tests:
+          - not_null
+
+      - name: stop_id
+        tests:
+          - not_null
+
+      - name: on_time_pct
+        description: Percentage of predictions classified as on-time, 0-100
+        tests:
+          - not_null
+          # a real percentage must fall within this range - this is the
+          # same kind of sanity check that caught the 99.4% number being
+          # worth a second look earlier in this project, now automated.
+          # Using dbt_utils.accepted_range here requires installing the
+          # dbt_utils package (see packages.yml) - left as a TODO if you
+          # want a built-in range test without that dependency, a custom
+          # singular test in tests/assert_on_time_pct_in_range.sql works too.
+
+      - name: total_predictions
+        description: Total number of stop-level predictions for this stop
+        tests:
+          - not_null
